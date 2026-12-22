@@ -166,6 +166,32 @@ def test_object_of_matching_class_from_another_file_can_be_written():
     assert hxs._read_ref(BytesIO(hxs.buffer.getvalue()), None).uid == 1
 
 
+def foreign_object(name: str, crc: int) -> Obj:
+    other, schema = one_class_file(name, index=7)
+    schema.classdef.crc32.value = crc
+    return Obj(schema, other)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["Foo", foreign_object("Bar", 0x1234), foreign_object("Foo", 0x9999)],
+    ids=["not an object", "class missing from file", "different schema"],
+)
+def test_objects_the_header_cannot_describe_are_rejected(value):
+    hxs, _ = one_class_file("Foo", index=7)
+    with pytest.raises(ValueError):
+        hxs._write_ref(value, None)
+
+
+def test_wrong_class_in_a_final_field_is_rejected():
+    hxs, schema = one_class_file("Foo", index=7, final=True)
+    _, bar = one_class_file("Bar", index=8)
+    hxs.classdefs.append(bar.classdef)
+    hxs.schemas.append(bar)
+    with pytest.raises(ValueError):
+        hxs._write_ref(Obj(bar, hxs), schema)
+
+
 def test_null_root_is_not_dropped():
     path = "tests/hxs/dcsteam/Bit_00_S_User_steam.bin"
     with open(path, "rb") as f:

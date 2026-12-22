@@ -1629,12 +1629,27 @@ class HXSFile(Serialisable):
         if obj is None:
             self.buffer.write(VarInt(0).serialise())
             return
+        if not isinstance(obj, Obj):
+            raise ValueError(f"Not an object: {obj!r}")
 
         obj_id = id(obj)
         if obj_id in self.written_objects:
             uid = self.written_objects[obj_id]
             self.buffer.write(VarInt(uid).serialise())
             return
+
+        # The body is laid out by the object's own schema but read back through
+        # this file's header, so the two must describe the same class.
+        classdef = obj.schema.classdef
+        if classdef is None:
+            raise ValueError("Cannot write an object of an unknown class.")
+        ours = self._get_schema_by_name(classdef.name.value)
+        if ours is None or ours.classdef is None or ours.classdef.crc32.value != classdef.crc32.value:
+            raise ValueError(f"Class {classdef.name.value} is missing from this file or has a different schema here.")
+        # A field of a final class stores no class id: it is always read as that class.
+        if declared_schema is not None and declared_schema.clid.value != 0 and ours is not declared_schema:
+            expected = declared_schema.classdef.name.value if declared_schema.classdef else "another class"
+            raise ValueError(f"Cannot store a {classdef.name.value} in a field of {expected}.")
 
         # A UID is the object's identity across the whole save, not just this
         # payload: Dead Cells merges objects loaded from several chunks into one
@@ -1650,22 +1665,7 @@ class HXSFile(Serialisable):
         self.buffer.write(VarInt(uid).serialise())
 
         if declared_schema is None or declared_schema.clid.value == 0:
-            class_name = (
-                obj.schema.classdef.name.value
-                if obj.schema and obj.schema.classdef
-                else None
-            )
-            if class_name is None:
-                raise ValueError(
-                    "Cannot write a polymorphic reference to an object with no class name."
-                )
-            if interface:
-                schema = self._get_schema_by_name(class_name)
-                if schema is None or schema.classdef is None:
-                    raise ValueError(f"Class {class_name} is not defined in this file.")
-                class_id = schema.classdef.clid.value
-            else:
-                class_id = self.clid_hash(class_name)
+            class_id = ours.classdef.clid.value if interface else self.clid_hash(classdef.name.value)
             self.buffer.write(struct.pack(">H", class_id))
 
         obj.serialise(self)

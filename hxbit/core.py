@@ -1361,7 +1361,7 @@ class HXSFile(Serialisable):
             schema = self._get_schema_by_name(defn.name.value)
             return self._read_ref(f, schema)
         if kind == PropTypeDesc.Kind.PSerInterface:
-            return self._read_ref(f, None)
+            return self._read_ref(f, None, interface=True)
         if kind == PropTypeDesc.Kind.PEnum and isinstance(defn, NameDef):
             constructor = f.read(1)[0]
             if constructor == 0:
@@ -1486,11 +1486,11 @@ class HXSFile(Serialisable):
         self.roots = roots
         return roots[0] if roots else None
 
-    def _read_ref(self, f: BinaryIO | BytesIO, schema: "Schema | None") -> "Obj | None":
+    def _read_ref(self, f: BinaryIO | BytesIO, schema: "Schema | None", interface: bool = False) -> "Obj | None":
         uid_val = VarInt().deserialise(f).value
         if uid_val == 0: return None
         if uid_val in self.objects: return self.objects[uid_val]
-        schema = self._resolve_runtime_schema(f, schema)
+        schema = self._resolve_runtime_schema(f, schema, interface)
         obj = Obj(schema, self)
         obj.uid = uid_val
         self.objects[uid_val] = obj
@@ -1546,7 +1546,7 @@ class HXSFile(Serialisable):
             self._write_ref(value, self._get_schema_by_name(defn.name.value))
 
         elif kind == PropTypeDesc.Kind.PSerInterface:
-            self._write_ref(value, None)
+            self._write_ref(value, None, interface=True)
 
         elif kind == PropTypeDesc.Kind.PObj and isinstance(defn, ObjDef):
             if value is None:
@@ -1622,7 +1622,7 @@ class HXSFile(Serialisable):
             return
         raise ValueError(f"Not a value of enum {enum_name}: {value!r}")
 
-    def _write_ref(self, obj: Obj | None, declared_schema: "Schema | None" = None) -> None:
+    def _write_ref(self, obj: Obj | None, declared_schema: "Schema | None" = None, interface: bool = False) -> None:
         """Writes an object reference.
         """
         if obj is None:
@@ -1658,7 +1658,14 @@ class HXSFile(Serialisable):
                 raise ValueError(
                     "Cannot write a polymorphic reference to an object with no class name."
                 )
-            self.buffer.write(struct.pack(">H", self.clid_hash(class_name)))
+            if interface:
+                schema = self._get_schema_by_name(class_name)
+                if schema is None or schema.classdef is None:
+                    raise ValueError(f"Class {class_name} is not defined in this file.")
+                class_id = schema.classdef.clid.value
+            else:
+                class_id = self.clid_hash(class_name)
+            self.buffer.write(struct.pack(">H", class_id))
 
         obj.serialise()
 
@@ -1789,8 +1796,15 @@ class HXSFile(Serialisable):
     # hxbit's runtime class id: a hash of the class name. Runtime refs to
     # polymorphic classes store this hash, NOT the 2-byte value in the
     # ClassDef header (which is the class's index in the game's
-    # hxbit.Serializer.CLASSES list).
+    # hxbit.Serializer.CLASSES list). Refs through an interface-typed field are
+    # the exception: they store that index (`Serializer.addAnyRef`).
     clid_hash = staticmethod(hxbit_hash)
+
+    def _get_schema_by_class_index(self, index: int) -> "Schema":
+        for class_def, schema in zip(self.classdefs, self.schemas):
+            if class_def.clid.value == index:
+                return schema
+        raise ValueError(f"Schema with class index '{index}' not found.")
 
     def _get_schema_by_clid(self, clid: int) -> "Schema":
         for i, class_def in enumerate(self.classdefs):
@@ -1800,14 +1814,15 @@ class HXSFile(Serialisable):
         raise ValueError(f"Schema with CLID '{clid}' not found.")
 
     def _resolve_runtime_schema(
-        self, f: BinaryIO | BytesIO, declared_schema: "Schema | None"
+        self, f: BinaryIO | BytesIO, declared_schema: "Schema | None", interface: bool = False
     ) -> "Schema":
         if declared_schema is not None and declared_schema.clid.value != 0:
             return declared_schema
 
         runtime_clid = CLID().deserialise(f)
+        lookup = self._get_schema_by_class_index if interface else self._get_schema_by_clid
         try:
-            return self._get_schema_by_clid(runtime_clid.value)
+            return lookup(runtime_clid.value)
         except ValueError as e:
             self._record_unresolved_clid(runtime_clid.value, declared_schema, f)
             declared_name = None

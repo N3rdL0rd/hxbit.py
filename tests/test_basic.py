@@ -2,7 +2,7 @@ import copy
 import pytest
 from io import BytesIO
 from hxbit import HXSFile
-from hxbit.core import Obj, PropType, PropTypeDesc, TypeDef, Empty
+from hxbit.core import Obj, PropType, PropTypeDesc, TypeDef, Empty, ClassDef, CLID, Schema, String
 from glob import glob
 
 test_files = glob("tests/hxs/*/*.bin", recursive=True)
@@ -125,6 +125,34 @@ def test_values_of_the_wrong_type_are_rejected(kind, inner, value):
     hxs = HXSFile()
     with pytest.raises(ValueError):
         hxs._write_value(prop_type(kind, inner and prop_type(inner)), value)
+
+
+def one_class_file(name: str, index: int, final: bool = False) -> tuple[HXSFile, Schema]:
+    """An HXSFile whose header declares a single class with one Int field, `n`."""
+    hxs = HXSFile()
+    classdef = ClassDef()
+    classdef.name = String(name)
+    classdef.clid = CLID(index)
+    classdef.crc32.value = 0x1234
+    schema = Schema()
+    schema.clid.value = int(final)
+    schema.field_names = [String("n")]
+    schema.field_types = [prop_type(PropTypeDesc.Kind.PInt)]
+    schema.classdef = classdef
+    hxs.classdefs = [classdef]
+    hxs.schemas = [schema]
+    return hxs, schema
+
+
+def test_interface_refs_store_the_class_index():
+    hxs, schema = one_class_file("Foo", index=7, final=True)
+    obj = Obj(schema, hxs)
+    obj.fields = {"n": 5}
+    interface = prop_type(PropTypeDesc.Kind.PSerInterface)
+    hxs._write_value(interface, obj)
+    # uid, big-endian class index (not the name hash), body
+    assert hxs.buffer.getvalue() == bytes([1, 0, 7, 5])
+    assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), interface).fields == {"n": 5}
 
 
 def test_null_root_is_not_dropped():

@@ -111,6 +111,22 @@ def test_enum_values_round_trip(value):
     assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), enum_prop_type("E")) == value
 
 
+@pytest.mark.parametrize(
+    "kind,inner,value",
+    [
+        (PropTypeDesc.Kind.PBool, None, "false"),
+        (PropTypeDesc.Kind.PBool, None, None),
+        (PropTypeDesc.Kind.PBool, None, 2),
+        (PropTypeDesc.Kind.PArray, PropTypeDesc.Kind.PString, "abc"),
+        (PropTypeDesc.Kind.PVector, PropTypeDesc.Kind.PString, {"abc": 1}),
+    ],
+)
+def test_values_of_the_wrong_type_are_rejected(kind, inner, value):
+    hxs = HXSFile()
+    with pytest.raises(ValueError):
+        hxs._write_value(prop_type(kind, inner and prop_type(inner)), value)
+
+
 def test_null_root_is_not_dropped():
     path = "tests/hxs/dcsteam/Bit_00_S_User_steam.bin"
     with open(path, "rb") as f:

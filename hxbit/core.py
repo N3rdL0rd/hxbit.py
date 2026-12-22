@@ -1507,7 +1507,10 @@ class HXSFile(Serialisable):
         elif kind == PropTypeDesc.Kind.PFloat:
             self.buffer.write(struct.pack("<f", value))
         elif kind == PropTypeDesc.Kind.PBool:
-            self.buffer.write(bytes([1 if value else 0]))
+            # Truthiness would turn "false" into true and a missing value into false.
+            if not isinstance(value, int) or value not in (0, 1):
+                raise ValueError(f"Not a boolean: {value!r}")
+            self.buffer.write(bytes([value]))
         elif kind == PropTypeDesc.Kind.PInt64:
             self.buffer.write(struct.pack("<q", value))
         elif kind == PropTypeDesc.Kind.PString:
@@ -1522,6 +1525,9 @@ class HXSFile(Serialisable):
         elif kind in [PropTypeDesc.Kind.PArray, PropTypeDesc.Kind.PVector] and isinstance(defn, TypeDef):
             if value is None:
                 self.buffer.write(VarInt(0).serialise())
+            elif not isinstance(value, list):
+                # A str or dict would otherwise be written as its characters or keys.
+                raise ValueError(f"Not an array: {value!r}")
             else:
                 self.buffer.write(VarInt(len(value) + 1).serialise())
                 for item in value:

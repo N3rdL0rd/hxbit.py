@@ -1431,7 +1431,9 @@ class HXSFile(Serialisable):
         while True:
             uid_val = VarInt().deserialise(f).value
             if uid_val == 0:
-                break
+                # Re-encoding only writes the roots it holds, so skipping a null
+                # one would drop it (and anything after it) from the file.
+                raise ValueError(f"Null root reference at offset 0x{f.tell() - 1:x}.")
             start = f.tell()
 
             def attempt(schema: "Schema") -> "Obj":

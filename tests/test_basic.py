@@ -69,6 +69,15 @@ def test_added_objects_get_uids_unused_by_the_whole_save(save: str):
         used |= set(again)
 
 
+def test_null_root_is_not_dropped():
+    path = "tests/hxs/dcsteam/Bit_00_S_User_steam.bin"
+    with open(path, "rb") as f:
+        data = f.read() + b"\x00"
+    hxs = HXSFile.from_bytes(data, shims="deadcells")
+    assert hxs.object_parse_error is not None
+    assert hxs.serialise() == data
+
+
 @pytest.mark.parametrize("path", test_files)
 def test_reser_basic(path: str):
     with open(path, "rb") as f:

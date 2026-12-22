@@ -155,6 +155,17 @@ def test_interface_refs_store_the_class_index():
     assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), interface).fields == {"n": 5}
 
 
+def test_object_of_matching_class_from_another_file_can_be_written():
+    hxs, schema = one_class_file("Foo", index=7)
+    other, other_schema = one_class_file("Foo", index=3)
+    obj = Obj(other_schema, other)
+    obj.fields = {"n": 5}
+    obj.uid = 900
+    hxs._write_ref(obj, None)
+    # Its UID belongs to the other file, so it gets a new one here.
+    assert hxs._read_ref(BytesIO(hxs.buffer.getvalue()), None).uid == 1
+
+
 def test_null_root_is_not_dropped():
     path = "tests/hxs/dcsteam/Bit_00_S_User_steam.bin"
     with open(path, "rb") as f:

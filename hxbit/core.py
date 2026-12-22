@@ -960,15 +960,16 @@ class Obj:
                 self.context._pop_read_context()
         return self
     
-    def serialise(self) -> None:
-        """Writes the object's fields to the context's buffer according to its schema."""
+    def serialise(self, writer: "HXSFile") -> None:
+        """Writes the object's fields to `writer`'s buffer according to its schema."""
         if not self.schema:
             return
 
         for field_name, field_type in zip(self.schema.field_names, self.schema.field_types):
             assert field_name.value is not None
             value = self.fields.get(field_name.value)
-            self.context._write_value(field_type, value)
+            # `writer` rather than `self.context`: the object may come from another file.
+            writer._write_value(field_type, value)
 
     def __repr__(self) -> str:
         # Deliberately shallow: the object graph is densely cross-linked, so
@@ -1667,7 +1668,7 @@ class HXSFile(Serialisable):
                 class_id = self.clid_hash(class_name)
             self.buffer.write(struct.pack(">H", class_id))
 
-        obj.serialise()
+        obj.serialise(self)
 
     def _first_new_uid(self) -> int:
         """First UID to hand out to objects that were not read from this file."""

@@ -938,6 +938,8 @@ class Obj:
         self.schema = schema
         self.context = context
         self.fields: Dict[str, Any] = {}
+        # hxbit `__uid` as read from the file; None for objects created since.
+        self.uid: int | None = None
 
     def deserialise(self, f: BinaryIO | BytesIO) -> "Obj":
         """Populates the object's fields by reading from the stream according to its schema."""
@@ -1069,6 +1071,7 @@ class HXSFile(Serialisable):
         # Serialization state
         self.buffer = BytesIO()
         self.written_objects: Dict[int, int] = {} # Python object id -> written UID
+        self.written_uids: Set[int] = set()
         self.next_uid = 1
 
     def deserialise(self, f: BinaryIO | BytesIO) -> "HXSFile":
@@ -1438,6 +1441,7 @@ class HXSFile(Serialisable):
                 self.unresolved_clids = []
                 resolved = self._resolve_runtime_schema(f, schema)
                 obj = Obj(resolved, self)
+                obj.uid = uid_val
                 self.objects[uid_val] = obj
                 obj.deserialise(f)
                 return obj
@@ -1486,6 +1490,7 @@ class HXSFile(Serialisable):
         if uid_val in self.objects: return self.objects[uid_val]
         schema = self._resolve_runtime_schema(f, schema)
         obj = Obj(schema, self)
+        obj.uid = uid_val
         self.objects[uid_val] = obj
         obj.deserialise(f)
         return obj
@@ -1604,11 +1609,18 @@ class HXSFile(Serialisable):
             self.buffer.write(VarInt(uid).serialise())
             return
 
-        new_uid = self.next_uid
-        self.next_uid += 1
+        # A UID is the object's identity across the whole save, not just this
+        # payload: Dead Cells merges objects loaded from several chunks into one
+        # reference table keyed by UID, so renumbering makes unrelated objects
+        # alias each other. Only new, copied or foreign objects get a fresh one.
+        uid = obj.uid if obj.context is self else None
+        if uid is None or uid in self.written_uids:
+            uid = self.next_uid
+            self.next_uid += 1
 
-        self.written_objects[obj_id] = new_uid
-        self.buffer.write(VarInt(new_uid).serialise())
+        self.written_objects[obj_id] = uid
+        self.written_uids.add(uid)
+        self.buffer.write(VarInt(uid).serialise())
 
         if declared_schema is None or declared_schema.clid.value == 0:
             class_name = (
@@ -1624,11 +1636,23 @@ class HXSFile(Serialisable):
 
         obj.serialise()
 
+    def _first_new_uid(self) -> int:
+        """First UID to hand out to objects that were not read from this file."""
+        # A UID is (SEQ << 24) | counter. SEQ keeps independent allocators apart
+        # and Dead Cells only ever allocates with SEQ 0. Each kind of payload
+        # (identified by its root classes) gets its own non-zero SEQ, so objects
+        # added to one chunk of a save cannot collide with any other chunk's.
+        roots = self.roots or ([self.obj] if self.obj else [])
+        kind = "+".join(str(root.schema.classdef.name.value) for root in roots if root.schema.classdef)
+        base = (1 + hxbit_hash(kind) % 127) << 24
+        return 1 + max((uid for uid in self.objects if base < uid < base + (1 << 24)), default=base)
+
     def serialise(self) -> bytes:
         # Re-initialize serialization state
         self.buffer = BytesIO()
         self.written_objects = {}
-        self.next_uid = 1
+        self.written_uids = set()
+        self.next_uid = self._first_new_uid()
 
         # Write the object data first to a temporary buffer, unless we had to
         # preserve an opaque payload because typed deserialization failed.

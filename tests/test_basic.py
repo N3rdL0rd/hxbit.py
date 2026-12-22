@@ -139,21 +139,11 @@ def test_null_root_is_not_dropped():
 @pytest.mark.parametrize("path", test_files)
 def test_reser_basic(path: str):
     with open(path, "rb") as f:
-        code = HXSFile().deserialise(f)
-        f.seek(0)
-        if not f.read() == code.serialise():
-            # find 1st non-matching byte
-            ser = code.serialise()
-            f.seek(0)
-            c = 0
-            msg = ""
-            while True:
-                a = f.read(1)
-                b = ser[c : c + 1]
-                t = f.tell() - 1
-                if a != b:
-                    msg = f"First mismatch at {hex(t)}: {a!r} != {b!r}"
-                    print(msg)
-                    break
-                c += 1
-            assert False, "Failed matching reser: " + msg
+        data = f.read()
+    hxs = HXSFile.from_bytes(data, shims="deadcells")
+    # A failed parse writes the raw payload back, which would not test the encoder.
+    assert hxs.object_parse_error is None
+    ser = hxs.serialise()
+    if ser != data:
+        mismatch = next((i for i, (a, b) in enumerate(zip(data, ser)) if a != b), min(len(data), len(ser)))
+        pytest.fail(f"Re-encoding differs from the input at {mismatch:#x} ({len(data)} -> {len(ser)} bytes)")

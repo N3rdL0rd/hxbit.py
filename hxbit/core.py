@@ -859,6 +859,9 @@ class Schema(Serialisable):
         self.field_names = []
         self.field_types = []
         self.classdef = None
+        # Field index -> type to decode and encode the value with, where the
+        # header's type is incomplete. Never written: `field_types` is.
+        self.shimmed_types: Dict[int, PropType] = {}
 
     def deserialise(self, f: BinaryIO | BytesIO) -> "Schema":
         self.uid.deserialise(f)
@@ -950,7 +953,7 @@ class Obj:
             f"Class {self.schema.classdef.name.value if self.schema.classdef else 'Unknown'}"
         )
         for i, field_name in enumerate(self.schema.field_names):
-            field_type = self.schema.field_types[i]
+            field_type = self.schema.shimmed_types.get(i, self.schema.field_types[i])
             assert field_name.value is not None
             self.context._push_read_context(field_name.value)
             try:
@@ -965,7 +968,8 @@ class Obj:
         if not self.schema:
             return
 
-        for field_name, field_type in zip(self.schema.field_names, self.schema.field_types):
+        for i, field_name in enumerate(self.schema.field_names):
+            field_type = self.schema.shimmed_types.get(i, self.schema.field_types[i])
             assert field_name.value is not None
             value = self.fields.get(field_name.value)
             # `writer` rather than `self.context`: the object may come from another file.
@@ -1218,8 +1222,8 @@ class HXSFile(Serialisable):
 
     def _apply_type_shims(self, shims: Dict[str, Any]) -> None:
         """
-        Patches the parsed schemas with externally provided type definitions (shims)
-        to fill in gaps where the original schema is incomplete.
+        Overlays externally provided type definitions (shims) on the parsed
+        schemas to fill in gaps where the original schema is incomplete.
         """
         for schema in self.schemas:
             if not schema.classdef or not schema.classdef.name.value:
@@ -1254,13 +1258,7 @@ class HXSFile(Serialisable):
                     has_untyped_fields = any(f.type is None for f in obj_def.fields)
 
                     if has_untyped_fields:
-                        # This schema is a candidate for patching.
-                        # Replace the entire PropType with a new one generated from the shim.
-                        shim_data = shims[shim_key]
-                        new_prop_type = self._create_proptype_from_shim(shim_data)
-                        
-                        # Replace the old, incomplete PropType with the new one
-                        schema.field_types[i] = new_prop_type
+                        schema.shimmed_types[i] = self._create_proptype_from_shim(shims[shim_key])
 
     def _is_field_nullable(self, prop_type: PropType | None) -> bool:
         """Determines if a field type is nullable according to hxbit rules."""

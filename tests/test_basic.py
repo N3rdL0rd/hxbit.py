@@ -3,6 +3,7 @@ import pytest
 from io import BytesIO
 from hxbit import HXSFile
 from hxbit.core import Obj, PropType, PropTypeDesc, TypeDef, Empty, ClassDef, CLID, Schema, String
+from hxbit.core import ObjDef, ObjFieldDef, hxbit_hash
 from glob import glob
 
 test_files = glob("tests/hxs/*/*.bin", recursive=True)
@@ -190,6 +191,27 @@ def test_wrong_class_in_a_final_field_is_rejected():
     hxs.schemas.append(bar)
     with pytest.raises(ValueError):
         hxs._write_ref(Obj(bar, hxs), schema)
+
+
+def test_type_shims_do_not_change_the_header():
+    name = "tool.bossRush.BossRushData"
+    header, schema = one_class_file(name, index=7)
+    struct_def = ObjDef()
+    for field_name in ("idx", "unlock"):
+        field = ObjFieldDef()
+        field.name = String(field_name)
+        struct_def.fields.append(field)
+    untyped = prop_type(PropTypeDesc.Kind.PObj)
+    untyped.defn = struct_def
+    schema.field_names = [String("unlockedGameMode")]
+    schema.field_types = [prop_type(PropTypeDesc.Kind.PArray, untyped)]
+    # root uid, class hash, array of one struct {idx: 3, unlock: true}
+    data = header.serialise() + bytes([1]) + hxbit_hash(name).to_bytes(2, "big") + bytes([2, 1, 3, 1])
+
+    hxs = HXSFile.from_bytes(data, shims="deadcells")
+    assert hxs.obj is not None
+    assert hxs.obj.fields == {"unlockedGameMode": [{"idx": 3, "unlock": True}]}
+    assert hxs.serialise() == data
 
 
 def test_null_root_is_not_dropped():

@@ -1595,6 +1595,9 @@ class HXSFile(Serialisable):
                 self.buffer.write(b'\x01')
                 self._write_value(defn.type, value)
 
+        elif kind in [PropTypeDesc.Kind.PAlias, PropTypeDesc.Kind.PAliasCDB, PropTypeDesc.Kind.PNoSave] and isinstance(defn, TypeDef):
+            self._write_value(defn.type, value)
+
         else:
             raise NotImplementedError(f"Serialization for {kind.name} is not implemented.")
 
@@ -1658,7 +1661,8 @@ class HXSFile(Serialisable):
 
         # Write the object data first to a temporary buffer, unless we had to
         # preserve an opaque payload because typed deserialization failed.
-        if self.raw_object_data is not None:
+        if self.object_parse_error is not None:
+            assert self.raw_object_data is not None
             object_data = self.raw_object_data
         else:
             for root in (self.roots or ([self.obj] if self.obj else [])):

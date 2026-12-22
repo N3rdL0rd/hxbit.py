@@ -481,10 +481,6 @@ class HXSTreeFrame(ttk.Frame):
 
         container[key] = new_value
         meta["value"] = new_value
-        # Force serialise() to re-encode from the typed object graph instead
-        # of falling back to the preserved raw payload.
-        self.hxs.object_parse_error = None
-        self.hxs.raw_object_data = None
 
         self.object_tree.item(
             self.selected_item,
@@ -650,7 +646,6 @@ class HXSFileEditor(DPIAwareTk):
             f"Schemas: {len(hxs.schemas)}",
             f"Parsed objects: {len(hxs.objects)}",
             f"Root objects parsed: {len(root_names)}",
-            f"Raw object payload preserved: {'yes' if hxs.raw_object_data is not None else 'no'}",
         ]
         if root_names:
             summary_lines.append(f"Root classes: {', '.join(root_names)}")

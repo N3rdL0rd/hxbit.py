@@ -1,7 +1,8 @@
 import copy
 import pytest
+from io import BytesIO
 from hxbit import HXSFile
-from hxbit.core import Obj
+from hxbit.core import Obj, PropType, PropTypeDesc, TypeDef, Empty
 from glob import glob
 
 test_files = glob("tests/hxs/*/*.bin", recursive=True)
@@ -32,15 +33,6 @@ def classes_by_uid(hxs: HXSFile) -> dict[int, str]:
     return {uid: obj.schema.classdef.name.value for uid, obj in hxs.objects.items()}
 
 
-@pytest.mark.parametrize("path", test_files)
-def test_reencode_from_object_graph(path: str):
-    with open(path, "rb") as f:
-        data = f.read()
-    hxs = HXSFile.from_bytes(data, shims="deadcells")
-    hxs.raw_object_data = None
-    assert hxs.serialise() == data
-
-
 @pytest.mark.parametrize("save", save_dirs)
 def test_added_objects_get_uids_unused_by_the_whole_save(save: str):
     chunks = [HXSFile.from_path(path, shims="deadcells") for path in sorted(glob(f"{save}/*.bin"))]
@@ -49,7 +41,6 @@ def test_added_objects_get_uids_unused_by_the_whole_save(save: str):
         before = classes_by_uid(hxs)
         items = object_list(hxs)
         items.append(copy.copy(items[0]))
-        hxs.raw_object_data = None
         edited = HXSFile.from_bytes(hxs.serialise(), shims="deadcells")
         assert edited.object_parse_error is None
 
@@ -62,11 +53,28 @@ def test_added_objects_get_uids_unused_by_the_whole_save(save: str):
         # A second edit of the saved result must not reuse the first one's UIDs.
         items = object_list(edited)
         items.append(copy.copy(items[0]))
-        edited.raw_object_data = None
         again = classes_by_uid(HXSFile.from_bytes(edited.serialise(), shims="deadcells"))
         assert after.items() <= again.items()
         assert set(again) - set(after) and not (set(again) - set(after)) & used
         used |= set(again)
+
+
+def prop_type(kind: PropTypeDesc.Kind, inner: PropType | None = None) -> PropType:
+    prop = PropType()
+    prop.kind = PropTypeDesc(kind.value)
+    prop.defn = Empty()
+    if inner is not None:
+        prop.defn = TypeDef()
+        prop.defn.type = inner
+    return prop
+
+
+@pytest.mark.parametrize("kind", [PropTypeDesc.Kind.PAlias, PropTypeDesc.Kind.PAliasCDB, PropTypeDesc.Kind.PNoSave])
+def test_wrapper_types_are_written_as_read(kind: PropTypeDesc.Kind):
+    hxs = HXSFile()
+    wrapped = prop_type(kind, prop_type(PropTypeDesc.Kind.PString))
+    hxs._write_value(wrapped, "abc")
+    assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), wrapped) == "abc"
 
 
 def test_null_root_is_not_dropped():

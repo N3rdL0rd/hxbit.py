@@ -1571,23 +1571,9 @@ class HXSFile(Serialisable):
                         else: # The untyped string hack
                             self.buffer.write(String(field_value).serialise())
 
-        elif kind == PropTypeDesc.Kind.PEnum:
-            if value is None:
-                self.buffer.write(b'\x00')
-            elif isinstance(value, dict) and "__enum__" in value:
-                self.buffer.write(bytes([value["constructor"] + 1]))
-                ctors = self.enum_shims.get(value["__enum__"]) or []
-                ctor = ctors[value["constructor"]]
-                for arg_shim, arg_value in zip(ctor["args"], value["args"]):
-                    self._write_value(self._create_proptype_from_shim(arg_shim), arg_value)
-            elif isinstance(value, str) and value.endswith(')'):
-                # "Enum<Name>(123)" — stored index is constructor + 1
-                num_str = value.split('(')[-1][:-1]
-                self.buffer.write(bytes([int(num_str) + 1]))
-            else: # Fallback for unknown enum format
-                print("WARNING: enum fallback format")
-                self.buffer.write(VarInt(0).serialise())
-                
+        elif kind == PropTypeDesc.Kind.PEnum and isinstance(defn, NameDef):
+            self._write_enum(defn.name.value, value)
+
         elif kind == PropTypeDesc.Kind.PNull and isinstance(defn, TypeDef):
             if value is None:
                 self.buffer.write(b'\x00')
@@ -1600,6 +1586,35 @@ class HXSFile(Serialisable):
 
         else:
             raise NotImplementedError(f"Serialization for {kind.name} is not implemented.")
+
+    def _write_enum(self, enum_name: str | None, value: Any) -> None:
+        """Writes an enum value in either form `_read_value` produces."""
+        if value is None:
+            self.buffer.write(b"\x00")
+            return
+        ctors = (self.enum_shims.get(enum_name) if enum_name else None) or []
+        if isinstance(value, dict) and value.get("__enum__") == enum_name:
+            index = value["constructor"]
+            if not (
+                0 <= index < len(ctors)
+                and ctors[index]["name"] == value["name"]
+                and len(ctors[index]["args"]) == len(value["args"])
+            ):
+                raise ValueError(f"Not a constructor of enum {enum_name}: {value!r}")
+            self.buffer.write(bytes([index + 1]))
+            for arg_shim, arg_value in zip(ctors[index]["args"], value["args"]):
+                self._write_value(self._create_proptype_from_shim(arg_shim), arg_value)
+            return
+        prefix = f"Enum<{enum_name}>("
+        if isinstance(value, str) and value.startswith(prefix) and value.endswith(")"):
+            index = int(value[len(prefix):-1])
+            # Constructors past the end of the shim are accepted: a newer game
+            # version may have added them, and they are read back as-is.
+            if index < 0 or (index < len(ctors) and ctors[index]["args"]):
+                raise ValueError(f"Enum {enum_name} constructor {index} cannot be written without its arguments.")
+            self.buffer.write(bytes([index + 1]))
+            return
+        raise ValueError(f"Not a value of enum {enum_name}: {value!r}")
 
     def _write_ref(self, obj: Obj | None, declared_schema: "Schema | None" = None) -> None:
         """Writes an object reference.

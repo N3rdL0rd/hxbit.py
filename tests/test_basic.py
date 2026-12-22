@@ -77,6 +77,40 @@ def test_wrapper_types_are_written_as_read(kind: PropTypeDesc.Kind):
     assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), wrapped) == "abc"
 
 
+def enum_prop_type(name: str) -> PropType:
+    return HXSFile()._create_proptype_from_shim({"type": "Enum", "name": name})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Elite",
+        "Enum<Other>(0)",
+        "Enum<E>(-1)",
+        "Enum<E>(1)",  # takes arguments
+        {"__enum__": "Other", "constructor": 1, "name": "B", "args": [1]},
+        {"__enum__": "E", "constructor": 1, "name": "A", "args": [1]},
+        {"__enum__": "E", "constructor": 1, "name": "B", "args": []},
+        {"__enum__": "E", "constructor": 2, "name": "B", "args": [1]},
+    ],
+)
+def test_unencodable_enum_values_are_rejected(value):
+    hxs = HXSFile()
+    hxs.enum_shims = {"E": [{"name": "A", "args": []}, {"name": "B", "args": [{"type": "Int"}]}]}
+    with pytest.raises(ValueError):
+        hxs._write_value(enum_prop_type("E"), value)
+
+
+@pytest.mark.parametrize(
+    "value", [None, "Enum<E>(0)", "Enum<E>(7)", {"__enum__": "E", "constructor": 1, "name": "B", "args": [5]}]
+)
+def test_enum_values_round_trip(value):
+    hxs = HXSFile()
+    hxs.enum_shims = {"E": [{"name": "A", "args": []}, {"name": "B", "args": [{"type": "Int"}]}]}
+    hxs._write_value(enum_prop_type("E"), value)
+    assert hxs._read_value(BytesIO(hxs.buffer.getvalue()), enum_prop_type("E")) == value
+
+
 def test_null_root_is_not_dropped():
     path = "tests/hxs/dcsteam/Bit_00_S_User_steam.bin"
     with open(path, "rb") as f:
